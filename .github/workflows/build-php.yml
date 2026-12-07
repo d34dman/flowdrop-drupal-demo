@@ -45,7 +45,8 @@ jobs:
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
-          password: ${{ secrets.G_TOKEN }}
+          # The job's own token: it has packages: write (above). No personal token.
+          password: ${{ secrets.GITHUB_TOKEN }}
       # Extract metadata (tags, labels) for Docker
 
       - name: Extract Docker metadata
@@ -67,14 +68,23 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false
       
-      # Sign the image with cosign
-      - name: Sign container images with a key
-        uses: dodopizza/cosign-sign-push-action@0.0.7
-        with:
-          image-tags: ${{ steps.meta.outputs.tags }}
-          image-digest: ${{ steps.build-and-push.outputs.digest }}
-          cosign-private-key: ${{ secrets.COSIGN_PRIVATE_KEY }}
-          cosign-password: ${{ secrets.COSIGN_PASSWORD }}
+      # Sign the image keyless (Sigstore: Fulcio certificate from the job's
+      # OIDC token via id-token: write, logged in Rekor). Signs the digest so
+      # it covers every tag. No signing key or password in this repo, and no
+      # third-party signing action.
+      # Verify with:
+      #   cosign verify \
+      #     --certificate-identity-regexp '^https://github.com/d34dman/flowdrop-drupal-demo/' \
+      #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      #     <image>@<digest>
+      - name: Sign container image with cosign
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          DIGEST: ${{ steps.build-and-push.outputs.digest }}
+        run: |
+          IMAGE_LC=$(echo "${IMAGE}" | tr '[:upper:]' '[:lower:]')
+          cosign sign --yes "${IMAGE_LC}@${DIGEST}"
 
       - name: Output image tags
         env:
